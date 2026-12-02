@@ -1,7 +1,7 @@
-#Road routing (OSRM demo server) and place search (Nominatim). No Qt.
+# Road routing (OSRM demo server) and place search (Nominatim). No Qt.
 
-#Both services are free public servers meant for light use. For heavy use,
-#point OSRM_URL at your own OSRM instance.
+# Both services are free public servers meant for light use. For heavy use,
+# point OSRM_URL at your own OSRM instance.
 #
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ BALLARAT_VIEWBOX = "143.70,-37.46,143.99,-37.66"   # left,top,right,bottom
 
 
 def route_points(route: Route) -> List[Tuple[float, float]]:
-    """(lat, lng) waypoints, including any loop or out-and-back return."""
+    # (lat, lng) waypoints, including any loop or out-and-back return.
     pts = [(s.lat, s.lng) for s in route.stops]
     if route.loop and len(pts) >= 2:
         pts.append(pts[0])
@@ -36,7 +36,7 @@ def _get_json(url: str, timeout: float):
 
 
 def fetch_legs(points: List[Tuple[float, float]], timeout: float = 15) -> List[Leg]:
-    """Road-routed legs between consecutive points. Raises on failure."""
+    # Road-routed legs between consecutive points. Raises on failure.
     coords = ";".join(f"{lng:.6f},{lat:.6f}" for lat, lng in points)
     data = _get_json(f"{OSRM_URL}{coords}?overview=false&steps=true&geometries=geojson", timeout)
     if data.get("code") != "Ok":
@@ -56,7 +56,7 @@ def haversine(a: Tuple[float, float], b: Tuple[float, float]) -> float:
 
 
 def approx_legs(points: List[Tuple[float, float]]) -> List[Leg]:
-    """Offline fallback: straight line x1.3 detour at 28 km/h."""
+    # Offline fallback: straight line x1.3 detour at 28 km/h.
     legs = []
     for a, b in zip(points, points[1:]):
         d = haversine(a, b) * 1.3
@@ -65,7 +65,7 @@ def approx_legs(points: List[Tuple[float, float]]) -> List[Leg]:
 
 
 def search_places(query: str, timeout: float = 10) -> List[dict]:
-    """Search within the Ballarat area. Returns [{'name', 'full', 'lat', 'lng'}]."""
+    # Search within the Ballarat area. Returns [{'name', 'full', 'lat', 'lng'}].
     qs = urllib.parse.urlencode({"format": "jsonv2", "limit": 8, "bounded": 1,
                                  "viewbox": BALLARAT_VIEWBOX, "q": query})
     out = []
