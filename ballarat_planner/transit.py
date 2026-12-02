@@ -1,4 +1,4 @@
-"""Download and extract current Ballarat bus and train paths from Victorian GTFS."""
+# Download and extract current Ballarat bus and train paths from Victorian GTFS.
 from __future__ import annotations
 
 import csv
@@ -166,7 +166,7 @@ def _parse_mode_feed(feed: zipfile.ZipFile, folder: str, mode: str,
 
 def parse_gtfs_archive(archive: zipfile.ZipFile,
                        bounds: Tuple[float, float, float, float] = BALLARAT_BOUNDS) -> List[dict]:
-    """Extract route shapes in the Ballarat area from the official nested GTFS ZIP."""
+    # Extract route shapes in the Ballarat area from the official nested GTFS ZIP.
     routes = []
     entries = archive.namelist()
     for folder, mode in FEED_MODE_DIRS.items():
@@ -181,7 +181,7 @@ def parse_gtfs_archive(archive: zipfile.ZipFile,
 
 def load_ballarat_routes(cache_dir: Path = DATA_DIR,
                          progress: Optional[Callable[[str], None]] = None) -> Tuple[List[dict], str]:
-    """Load cached Ballarat route shapes or download the latest official GTFS feed."""
+    # Load cached Ballarat route shapes or download the latest official GTFS feed.
     url, updated, size = _feed_resource()
     cache_path = cache_dir / "ptv_routes.json"
     cached = _cached_routes(cache_path, updated)

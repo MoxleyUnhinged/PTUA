@@ -1,5 +1,5 @@
-"""PyQt6 desktop GUI. The map is Leaflet inside a QWebEngineView; everything else
-(data, routing, timing, notes, undo, save/load) is plain Python in this process."""
+# PyQt6 desktop GUI. The map is Leaflet inside a QWebEngineView; everything else
+# (data, routing, timing, notes, undo, save/load) is plain Python in this process.
 from __future__ import annotations
 
 import csv
@@ -12,12 +12,12 @@ from PyQt6.QtCore import (QFile, QIODevice, QObject, QRunnable, Qt, QThreadPool,
                           pyqtSignal, pyqtSlot)
 from PyQt6.QtGui import QAction, QColor, QIcon, QKeySequence, QPixmap
 from PyQt6.QtWebChannel import QWebChannel
-from PyQt6.QtWebEngineCore import QWebEngineSettings
+from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineSettings
 from PyQt6.QtWebEngineWidgets import QWebEngineView
 from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QColorDialog, QDoubleSpinBox,
                              QFileDialog, QFormLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
                              QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPlainTextEdit,
-                             QPushButton, QSpinBox, QSplitter, QTabWidget, QTimeEdit, QToolBar,
+                             QPushButton, QSpinBox, QSplitter, QStatusBar, QTabWidget, QTimeEdit, QToolBar,
                              QVBoxLayout, QWidget)
 
 from . import routing
@@ -27,21 +27,24 @@ from .transit import load_ballarat_routes
 
 DATA_DIR = Path.home() / ".ballarat_bus_planner"
 AUTOSAVE = DATA_DIR / "plan.json"
-HTML_PATH = Path(__file__).with_name("map_view.html")
+if getattr(sys, "frozen", False):
+    HTML_PATH = Path(sys._MEIPASS) / "ballarat_planner" / "map_view.html"
+else:
+    HTML_PATH = Path(__file__).with_name("map_view.html")
 ID_ROLE = Qt.ItemDataRole.UserRole
 
 
 # --------------------------------------------------------------------------- bridge
 class Bridge(QObject):
-    """Receives events from the Leaflet page (JS -> Python)."""
-    ready = pyqtSignal()
-    map_clicked = pyqtSignal(float, float)
-    stop_clicked = pyqtSignal(str, str)
-    route_clicked = pyqtSignal(str)
-    stop_moved = pyqtSignal(str, str, float, float)
-    stop_drag_started = pyqtSignal()
-    line_insert = pyqtSignal(str, int, float, float)
-    escape = pyqtSignal()
+    # Receives events from the Leaflet page (JS -> Python).
+    ready = pyqtSignal(arguments=[])
+    map_clicked = pyqtSignal(float, float, arguments=[])
+    stop_clicked = pyqtSignal(str, str, arguments=[])
+    route_clicked = pyqtSignal(str, arguments=[])
+    stop_moved = pyqtSignal(str, str, float, float, arguments=[])
+    stop_drag_started = pyqtSignal(arguments=[])
+    line_insert = pyqtSignal(str, int, float, float, arguments=[])
+    escape = pyqtSignal(arguments=[])
 
     @pyqtSlot()
     def jsReady(self): self.ready.emit()
@@ -70,7 +73,7 @@ class Bridge(QObject):
 
 # --------------------------------------------------------------------------- background routing
 class RouteSignals(QObject):
-    done = pyqtSignal(str, int, str, object, bool)   # route id, token, signature, legs, approx
+    done = pyqtSignal(str, int, str, object, bool, arguments=[])   # route id, token, signature, legs, approx
 
 
 class RouteTask(QRunnable):
@@ -87,8 +90,8 @@ class RouteTask(QRunnable):
 
 
 class TransitSignals(QObject):
-    progress = pyqtSignal(str)
-    done = pyqtSignal(object, str, str)  # routes, feed update time, error
+    progress = pyqtSignal(str, arguments=[])
+    done = pyqtSignal(object, str, str, arguments=[])  # routes, feed update time, error
 
 
 class TransitTask(QRunnable):
@@ -98,7 +101,7 @@ class TransitTask(QRunnable):
 
     def run(self):
         try:
-            routes, updated = load_ballarat_routes(self.signals.progress.emit)
+            routes, updated = load_ballarat_routes(DATA_DIR, self.signals.progress.emit)
         except Exception as e:
             self.signals.done.emit(None, "", str(e))
         else:
@@ -139,15 +142,21 @@ class MainWindow(QMainWindow):
         self.pool = QThreadPool.globalInstance()
         self.route_signals = RouteSignals()
         self.route_signals.done.connect(self.on_route_done)
-        self.transit_signals = TransitSignals(self)
-        self.transit_signals.progress.connect(self.statusBar().showMessage)
+        self.transit_signals = TransitSignals()
+        self.transit_signals.progress.connect(self._status_bar().showMessage)
         self.transit_signals.done.connect(self.on_transit_loaded)
         self.transit_routes: Optional[List[dict]] = None
         self.transit_enabled = False
         self.transit_loading = False
 
-        self._map_timer = QTimer(self, singleShot=True, interval=60, timeout=self.push_map)
-        self._save_timer = QTimer(self, singleShot=True, interval=500, timeout=self.autosave)
+        self._map_timer = QTimer(self)
+        self._map_timer.setSingleShot(True)
+        self._map_timer.setInterval(60)
+        self._map_timer.timeout.connect(self.push_map)
+        self._save_timer = QTimer(self)
+        self._save_timer.setSingleShot(True)
+        self._save_timer.setInterval(500)
+        self._save_timer.timeout.connect(self.autosave)
 
         self._build_ui()
         self._build_map()
@@ -159,6 +168,18 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------ small helpers
     def cur(self) -> Optional[Route]:
         return self.plan.route(self.plan.selected)
+
+    def _status_bar(self) -> QStatusBar:
+        bar = self.statusBar()
+        if bar is None:
+            raise RuntimeError("Main window status bar is unavailable")
+        return bar
+
+    def _web_page(self) -> QWebEnginePage:
+        page = self.view.page()
+        if page is None:
+            raise RuntimeError("Map web page is unavailable")
+        return page
 
     def _load_autosave(self) -> Plan:
         try:
@@ -184,7 +205,7 @@ class MainWindow(QMainWindow):
 
     def undo(self):
         if not self.undo_stack:
-            return self.statusBar().showMessage("Nothing to undo", 2000)
+            return self._status_bar().showMessage("Nothing to undo", 2000)
         self.plan = Plan.from_json(self.undo_stack.pop())
         self.sel_stop = None
         for r in self.plan.routes:
@@ -291,7 +312,9 @@ class MainWindow(QMainWindow):
         self.stop_list = QListWidget()
         self.stop_list.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
         self.stop_list.currentItemChanged.connect(self.on_stop_list_changed)
-        self.stop_list.model().rowsMoved.connect(self.on_rows_moved)
+        model = self.stop_list.model()
+        if model is not None:
+            model.rowsMoved.connect(self.on_rows_moved)
         sv.addWidget(self.stop_list, 3)
         sf = QFormLayout()
         self.s_name = QLineEdit()
@@ -326,15 +349,16 @@ class MainWindow(QMainWindow):
         self.splitter.setSizes([430, 930])
         self.setCentralWidget(self.splitter)
         self.status_lbl = QLabel()
-        self.statusBar().addPermanentWidget(self.status_lbl)
+        self._status_bar().addPermanentWidget(self.status_lbl)
 
     def _build_map(self):
         s = self.view.settings()
-        s.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, True)
+        if s is not None:
+            s.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, True)
         self.bridge = Bridge()
         self.channel = QWebChannel(self)
         self.channel.registerObject("bridge", self.bridge)
-        self.view.page().setWebChannel(self.channel)
+        self._web_page().setWebChannel(self.channel)
         b = self.bridge
         b.ready.connect(self.on_map_ready)
         b.map_clicked.connect(self.on_map_clicked)
@@ -373,7 +397,7 @@ class MainWindow(QMainWindow):
             "addMode": self.add_mode,
             "transit": self.transit_routes if self.transit_enabled and self.transit_routes else [],
         }
-        self.view.page().runJavaScript(f"window.setState({json.dumps(state)});")
+        self._web_page().runJavaScript(f"window.setState({json.dumps(state)});")
 
     # ------------------------------------------------------------------ refresh widgets
     def refresh_all(self):
@@ -425,7 +449,8 @@ class MainWindow(QMainWindow):
             if row.depart - row.arrive >= 30:
                 text += f" → {fmt_clock(row.depart)}"
             if row.leg_dist is not None:
-                text += f"    ↓ {fmt_km(row.leg_dist)} · {fmt_dur(row.leg_sec)}"
+                duration = fmt_dur(row.leg_sec) if row.leg_sec is not None else "?"
+                text += f"    ↓ {fmt_km(row.leg_dist)} · {duration}"
             elif r.loop:
                 text += "    ↩ returns to stop 1"
             elif r.return_via_stops and i == len(r.stops) - 1:
@@ -551,7 +576,7 @@ class MainWindow(QMainWindow):
         r = self.cur()
         if r and r.stops and self.map_ready:
             pts = json.dumps([[s.lat, s.lng] for s in r.stops])
-            self.view.page().runJavaScript(f"window.fitStops({pts});")
+            self._web_page().runJavaScript(f"window.fitStops({pts});")
 
     def set_route_attr(self, name: str, value):
         r = self.cur()
@@ -609,11 +634,11 @@ class MainWindow(QMainWindow):
     def toggle_add_mode(self):
         self.add_mode = self.act_add.isChecked()
         self._map_timer.start()
-        self.statusBar().showMessage(
+        self._status_bar().showMessage(
             "Click the map to add stops to the selected route; click the line to insert one." if self.add_mode else "", 4000)
 
     def after_structure(self, r: Route):
-        """Call after stops or the route pattern change."""
+        # Call after stops or the route pattern change.
         self.request_route(r)
         self.refresh_all()
         self.changed()
@@ -653,7 +678,7 @@ class MainWindow(QMainWindow):
     def on_stop_moved(self, rid, sid, lat, lng):
         r = self.plan.route(rid)
         s = next((x for x in r.stops if x.id == sid), None) if r else None
-        if s:
+        if r and s:
             s.lat, s.lng = lat, lng
             self.after_structure(r)
 
@@ -666,13 +691,17 @@ class MainWindow(QMainWindow):
         r = self.cur()
         s = next((x for x in r.stops if x.id == self.sel_stop), None) if r else None
         if s and self.map_ready:
-            self.view.page().runJavaScript(f"window.panTo({s.lat},{s.lng});")
+            self._web_page().runJavaScript(f"window.panTo({s.lat},{s.lng});")
 
     def on_rows_moved(self, *_):
         r = self.cur()
         if not r:
             return
-        ids = [self.stop_list.item(i).data(ID_ROLE) for i in range(self.stop_list.count())]
+        ids = []
+        for i in range(self.stop_list.count()):
+            item = self.stop_list.item(i)
+            if item is not None:
+                ids.append(item.data(ID_ROLE))
         by_id = {s.id: s for s in r.stops}
         if ids == [s.id for s in r.stops] or set(ids) != set(by_id):
             return
@@ -686,10 +715,12 @@ class MainWindow(QMainWindow):
 
     def _update_stop_row(self, s: Stop):
         r = self.cur()
+        if r is None:
+            return
         tl = timeline(r)
         for i in range(self.stop_list.count()):
             it = self.stop_list.item(i)
-            if it.data(ID_ROLE) == s.id:
+            if it and it.data(ID_ROLE) == s.id:
                 it.setText(self._stop_text(r, s, i, tl))
 
     def on_stop_name(self, text):
@@ -723,7 +754,7 @@ class MainWindow(QMainWindow):
     def zoom_stop(self):
         s = self._sel_stop_obj()
         if s and self.map_ready:
-            self.view.page().runJavaScript(f"window.panTo({s.lat},{s.lng},17);")
+            self._web_page().runJavaScript(f"window.panTo({s.lat},{s.lng},17);")
 
     # ------------------------------------------------------------------ transit references
     def toggle_transit(self, enabled: bool):
@@ -738,7 +769,7 @@ class MainWindow(QMainWindow):
             return
         self.transit_loading = True
         self.act_transit.setEnabled(False)
-        self.statusBar().showMessage("Loading current PTV route references…")
+        self._status_bar().showMessage("Loading current PTV route references…")
         self.pool.start(TransitTask(self.transit_signals))
 
     def on_transit_loaded(self, routes, updated: str, error: str):
@@ -747,16 +778,16 @@ class MainWindow(QMainWindow):
         if error:
             self.transit_enabled = False
             self.act_transit.setChecked(False)
-            self.statusBar().showMessage("Could not load PTV route references.", 8000)
+            self._status_bar().showMessage("Could not load PTV route references.", 8000)
             QMessageBox.warning(self, "PTV routes unavailable", error)
             return
         self.transit_routes = routes
         self._map_timer.start()
         if routes:
-            self.statusBar().showMessage(
+            self._status_bar().showMessage(
                 f"Loaded {len(routes)} PTV route shapes · feed updated {updated[:10]}", 8000)
         else:
-            self.statusBar().showMessage(
+            self._status_bar().showMessage(
                 f"No bus or train route shapes found near Ballarat · feed updated {updated[:10]}", 10000)
 
     # ------------------------------------------------------------------ routing
@@ -804,7 +835,7 @@ class MainWindow(QMainWindow):
         if not ok:
             return
         hit = results[labels.index(label)]
-        self.view.page().runJavaScript(f"window.panTo({hit['lat']},{hit['lng']},17);")
+        self._web_page().runJavaScript(f"window.panTo({hit['lat']},{hit['lng']},17);")
         if self.cur() and QMessageBox.question(self, "Add stop", f'Add "{hit["name"]}" as a stop on the current route?') == QMessageBox.StandardButton.Yes:
             self.add_stop(hit["lat"], hit["lng"], hit["name"])
 
@@ -831,11 +862,13 @@ class MainWindow(QMainWindow):
         if path:
             self.plan.save(path)
             self.file_path = Path(path)
-            self.statusBar().showMessage(f"Saved {path}", 4000)
+            self._status_bar().showMessage(f"Saved {path}", 4000)
 
     def export_csv(self):
         r = self.cur()
-        tl = timeline(r) if r else None
+        if r is None:
+            return QMessageBox.information(self, "Timetable", "Add two or more stops and wait for routing first.")
+        tl = timeline(r)
         if not tl:
             return QMessageBox.information(self, "Timetable", "Add two or more stops and wait for routing first.")
         safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in r.name)
@@ -852,7 +885,7 @@ class MainWindow(QMainWindow):
                             f"{row.leg_sec / 60:.1f}" if row.leg_sec is not None else "", s.note])
             if r.loop:
                 w.writerow(["", "Back at start", "", "", fmt_clock(tl.end_arrive), "", "", "", ""])
-        self.statusBar().showMessage(f"Exported {path}", 4000)
+        self._status_bar().showMessage(f"Exported {path}", 4000)
 
     def closeEvent(self, e):
         self.autosave()

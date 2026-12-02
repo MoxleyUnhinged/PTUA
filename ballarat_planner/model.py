@@ -1,4 +1,4 @@
-"""Data model. Pure Python, no Qt. JSON format matches the browser version."""
+# Data model. Pure Python, no Qt. JSON format matches the browser version.
 from __future__ import annotations
 
 import json
@@ -62,7 +62,7 @@ class Route:
         return self.legs if (self.legs and self.legs_sig == self.signature()) else None
 
     def leg_coords(self) -> List[list]:
-        """Polyline per leg; straight lines where road routing isn't available."""
+        # Polyline per leg; straight lines where road routing isn't available.
         n = len(self.stops)
         legs = self.valid_legs()
         if self.loop and n > 1:
